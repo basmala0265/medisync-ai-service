@@ -246,17 +246,17 @@ def get_generic_from_db(drug_name: str):
     conn = get_conn()
     try:
         cur = conn.cursor()
-        # بحث في drug_name_mappings (الـ Schema المتفق عليه)
+        # بحث في drug_name_mapping
         cur.execute("""
-            SELECT "ActiveIngredient"
-            FROM "DrugNameMappings"
-            WHERE LOWER(REGEXP_REPLACE("LocalName", '[^a-zA-Z0-9\u0600-\u06FF]', '', 'g')) = %s
+            SELECT generic_name
+            FROM drug_name_mapping
+            WHERE LOWER(REGEXP_REPLACE(local_name, '[^a-zA-Z0-9\u0600-\u06FF]', '', 'g')) = %s
             LIMIT 1
         """, (normalized,))
         result = cur.fetchone()
         if result:
             return result[0]
- 
+
         # بحث في drug_dictionary (fallback)
         cur.execute("""
             SELECT generic_name
@@ -378,20 +378,15 @@ def translate_drug(name: str) -> str:
 def check_interaction_in_db(drug1: str, drug2: str):
     """
     بحث عن تفاعل بين دوائين في drug_interactions.
-    Schema المتفق عليه:
-    drug1_ingredient, drug2_ingredient, severity,
-    description_ar, description_en, mechanism, alternatives, source, last_reviewed
     """
     conn = get_conn()
     try:
         cur = conn.cursor()
         cur.execute("""
-            SELECT "Drug1Ingredient", "Drug2Ingredient",
-                   "Severity", "DescriptionAr", "DescriptionEn",
-                   "Mechanism", "Alternatives", "Source", "LastReviewed"
-            FROM "DrugInteractions"
-            WHERE (LOWER("Drug1Ingredient") = LOWER(%s) AND LOWER("Drug2Ingredient") = LOWER(%s))
-               OR (LOWER("Drug1Ingredient") = LOWER(%s) AND LOWER("Drug2Ingredient") = LOWER(%s))
+            SELECT drug_1, drug_2, severity, description
+            FROM drug_interactions
+            WHERE (LOWER(drug_1) = LOWER(%s) AND LOWER(drug_2) = LOWER(%s))
+               OR (LOWER(drug_1) = LOWER(%s) AND LOWER(drug_2) = LOWER(%s))
             LIMIT 1
         """, (drug1, drug2, drug2, drug1))
         return cur.fetchone()
@@ -404,22 +399,16 @@ def check_interaction_in_db(drug1: str, drug2: str):
  
 def format_interaction(result) -> dict:
     """تحويل نتيجة DB لـ dict منظم."""
-    alternatives = result[6]
-    if isinstance(alternatives, str):
-        try:
-            alternatives = json.loads(alternatives)
-        except Exception:
-            alternatives = []
     return {
         "drug1_ingredient": result[0],
         "drug2_ingredient": result[1],
         "severity":         result[2],
         "description_ar":   result[3],
-        "description_en":   result[4],
-        "mechanism":        result[5],
-        "alternatives":     alternatives or [],
-        "source":           result[7],
-        "last_reviewed":    str(result[8]) if result[8] else None
+        "description_en":   result[3],
+        "mechanism":        "",
+        "alternatives":     [],
+        "source":           "",
+        "last_reviewed":    None
     }
  
 # =====================================================
@@ -741,14 +730,12 @@ async def drug_info(drug_name: str):
     try:
         cur = conn.cursor()
         cur.execute("""
-            SELECT "Drug1Ingredient", "Drug2Ingredient",
-                   "Severity", "DescriptionAr", "DescriptionEn",
-                   "Mechanism", "Alternatives", "Source", "LastReviewed"
-            FROM "DrugInteractions"
-            WHERE LOWER("Drug1Ingredient") = LOWER(%s)
-               OR LOWER("Drug2Ingredient") = LOWER(%s)
+            SELECT drug_1, drug_2, severity, description
+            FROM drug_interactions
+            WHERE LOWER(drug_1) = LOWER(%s)
+               OR LOWER(drug_2) = LOWER(%s)
             ORDER BY
-                CASE "Severity"
+                CASE severity
                     WHEN 'HIGH'     THEN 1
                     WHEN 'MODERATE' THEN 2
                     WHEN 'LOW'      THEN 3
